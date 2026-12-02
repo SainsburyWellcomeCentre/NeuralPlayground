@@ -373,13 +373,15 @@ class Stachenfeld2018(AgentCore):
             L = b.reshape(a.shape + (self.n_state,))
             curr_state_vec = L
 
+            # TD update of the row of the current state: M[s, :] is the expected
+            # discounted future occupancy of every state when starting from s
             td_error = (
                 curr_state_vec
-                + self.gamma * self.srmat[:, next_state]
-                - self.srmat[:, self.curr_state]
+                + self.gamma * self.srmat[next_state, :]
+                - self.srmat[self.curr_state, :]
             )
-            self.srmat[:, self.curr_state] = (
-                self.srmat[:, self.curr_state] + self.learning_rate * td_error
+            self.srmat[self.curr_state, :] = (
+                self.srmat[self.curr_state, :] + self.learning_rate * td_error
             )
 
             self.grad_history.append(np.sqrt(np.sum(td_error**2)))
@@ -412,12 +414,13 @@ class Stachenfeld2018(AgentCore):
                     random_state.multinomial(1, self.transmat_norm[curr_state, :])
                 )[0][0]
 
-                srmat_full[:, curr_state] = srmat_full[
-                    :, curr_state
+                # TD update of the row of the current state (see update)
+                srmat_full[curr_state, :] = srmat_full[
+                    curr_state, :
                 ] + self.learning_rate * (
-                    curr_state_vec
-                    + self.gamma * srmat_full[:, next_state]
-                    - srmat_full[:, curr_state]
+                    curr_state_vec[0]
+                    + self.gamma * srmat_full[next_state, :]
+                    - srmat_full[curr_state, :]
                 )
                 curr_state = next_state
                 t_elapsed += 1
@@ -429,15 +432,81 @@ class Stachenfeld2018(AgentCore):
         sr_matrix=None,
         eigen_vector: int = 10,
     ):
+        """Rate map given by one eigenvector of the successor representation.
+
+        Parameters
+        ----------
+        sr_matrix : np.ndarray, optional
+            Successor-representation matrix. If None, the closed form solution
+            is used.
+        eigen_vector : int
+            Index of the eigenvector, sorted by decreasing eigenvalue (0 is the
+            eigenvector with the largest eigenvalue, higher indices give finer
+            spatial patterns)
+
+        Returns
+        -------
+        r_out_im : np.ndarray
+            (resolution_depth, resolution_width) rate map. Image convention:
+            columns go from min to max x and rows from max y (first row, top of
+            the arena) to min y, so plt.imshow shows the arena upright, matching
+            the experimental rate maps
+
+        """
         if sr_matrix is None:
             sr_matrix = self.successor_rep_solution()
-        evals, evecs = np.linalg.eig(sr_matrix)
+        # Eigenvectors of the symmetrised SR are real and orthogonal. A learned SR
+        # is not symmetric (e.g. uneven occupancy), and np.linalg.eig would return
+        # complex eigenvectors in an arbitrary order
+        sr_sym = (sr_matrix + sr_matrix.T) / 2
+        evals, evecs = np.linalg.eigh(sr_sym)
+        order = np.argsort(evals)[::-1]
         r_out_im = (
-            evecs[:, eigen_vector]
+            evecs[:, order[eigen_vector]]
             .reshape((self.resolution_width, self.resolution_depth))
-            .real
+            .T
         )
         return r_out_im
+
+    def eigenvector_similarity(
+        self, sr_matrix: np.ndarray, reference_sr: np.ndarray = None, n_eigenvectors=20
+    ):
+        """Similarity between the spatial patterns (eigenvectors) of two SR
+        matrices.
+
+        Computed as the mean cosine of the principal angles between the
+        subspaces spanned by eigenvectors 1 to n_eigenvectors of each
+        (symmetrised) SR, sorted by decreasing eigenvalue. Eigenvector 0, which is
+        nearly constant over the arena, is excluded. Comparing subspaces rather
+        than single eigenvectors makes the measure insensitive to mixing between
+        eigenvectors with (nearly) equal eigenvalues.
+
+        Parameters
+        ----------
+        sr_matrix : np.ndarray
+            (n_state, n_state) successor representation matrix, e.g. learned with TD
+        reference_sr : np.ndarray, optional
+            (n_state, n_state) reference SR. If None, the closed form solution for a
+            random walk is used
+        n_eigenvectors : int
+            Number of eigenvectors to compare
+
+        Returns
+        -------
+        similarity : float
+            1 for identical patterns, close to 0 for unrelated patterns
+
+        """
+        if reference_sr is None:
+            reference_sr = self.successor_rep_solution()
+
+        def top_eigenvectors(M):
+            evals, evecs = np.linalg.eigh((M + M.T) / 2)
+            order = np.argsort(evals)[::-1]
+            return evecs[:, order[1 : n_eigenvectors + 1]]
+
+        overlap = top_eigenvectors(sr_matrix).T @ top_eigenvectors(reference_sr)
+        return float(np.mean(np.linalg.svd(overlap, compute_uv=False)))
 
     def plot_transition(self, T=None, save_path: str = None, ax: mpl.axes.Axes = None):
         """Plot the input matrix and compare it to the transition matrix from

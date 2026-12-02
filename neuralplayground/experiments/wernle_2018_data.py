@@ -42,6 +42,7 @@ class Wernle2018Data(Hafting2008Data):
         verbose: bool = False,
         data_url: str = None,
         paper_url: str = None,
+        fetch_subset: bool = True,
     ):
         """Wernle2018Data init, just initializing parent class Hafting2008Data.
 
@@ -57,6 +58,9 @@ class Wernle2018Data(Hafting2008Data):
         verbose:
             if True, it will print original readme and data structure when initializing
             this object
+        fetch_subset: bool
+            Accepted for consistency with other experiment classes. There is no subset
+            of this dataset, so the full dataset is always used.
 
         """
         if data_url is None:
@@ -71,6 +75,7 @@ class Wernle2018Data(Hafting2008Data):
             verbose=verbose,
             data_url=data_url,
             paper_url=paper_url,
+            fetch_subset=fetch_subset,
         )
 
     def _find_data_path(self, data_path: str):
@@ -78,7 +83,7 @@ class Wernle2018Data(Hafting2008Data):
         supplied by the user.
         """
         if data_path is None:
-            self.data_path = fetch_data_path("wernle_2018")
+            self.data_path = fetch_data_path("wernle_2018", subset=False)
         else:
             self.data_path = data_path
 
@@ -387,8 +392,8 @@ class Wernle2018Data(Hafting2008Data):
         Returns
         -------
         h: ndarray (nybins, nxbins)
-            Number of spikes falling on each bin through the recorded session, nybins
-            number of bins in y axis,
+            Firing rate (Hz) in each bin, occupancy-normalised and smoothed, NaN for
+            bins not visited by the animal. nybins number of bins in y axis,
             nxbins number of bins in x axis
         binx: ndarray (nxbins +1,)
             bin limits of the ratemap on the x axis
@@ -445,7 +450,8 @@ class Wernle2018Data(Hafting2008Data):
             "sess_index_" + str(sess_index) + "_" + merged_mssg,
             "width",
             "depth",
-            "Firing rate",
+            "Firing rate (Hz)",
+            fill_nan=True,
         )
         # Save if save_path is not None
         if save_path is None:
@@ -487,6 +493,8 @@ class Wernle2018Data(Hafting2008Data):
                 x_size=int(arena_width / bin_size),
                 y_size=int(arena_depth / bin_size),
                 filter_result=True,
+                x_limits=self.arena_limits[0, :],
+                y_limits=self.arena_limits[1, :],
             )
         elif type(rev_vars) is list and "spikes" not in rev_vars:
             warnings.warn("No spike data pre merging")

@@ -154,11 +154,23 @@ def get_2D_ratemap(
     spikes: np.ndarray,
     x: np.ndarray,
     y: np.ndarray,
-    x_size: float = 50,
-    y_size: float = 50,
+    x_size: int = 50,
+    y_size: int = 50,
     filter_result: bool = False,
+    x_limits: tuple = None,
+    y_limits: tuple = None,
+    smoothing_sigma: float = 5.0,
 ):
-    """Parameters
+    """Compute an occupancy-normalised firing rate map (Hz) from spike times
+    and the animal's trajectory.
+
+    Spike counts and occupancy time are binned on a fixed spatial grid,
+    optionally smoothed with the same Gaussian kernel, and divided to obtain the
+    firing rate in each bin, as standard in the grid cell literature
+    (e.g. Hafting et al. 2005, Sargolini et al. 2006). Bins never visited by the
+    animal are set to NaN.
+
+    Parameters
     ----------
     time_array: ndarray (n_samples,)
         array with the timestamps in seconds per position of the given session
@@ -168,40 +180,81 @@ def get_2D_ratemap(
         x position throughout recording of the given session
     y: ndarray (n_samples,)
         y position throughout recording of the given session
-    x_size: float
-        bin size in x dim
-    y_size: float
-        bin size in y dim
+    x_size: int
+        number of bins in x dim
+    y_size: int
+        number of bins in y dim
     filter_result: bool
-        If true, it will smooth the ratemap using a gaussian filter
+        If true, spike counts and occupancy are smoothed with a Gaussian kernel of
+        width smoothing_sigma before computing the rate
+    x_limits: tuple (2,)
+        (min, max) spatial limits of the bins in x, typically the arena limits.
+        If None, the range of the trajectory is used
+    y_limits: tuple (2,)
+        (min, max) spatial limits of the bins in y, typically the arena limits.
+        If None, the range of the trajectory is used
+    smoothing_sigma: float
+        standard deviation of the Gaussian smoothing kernel, in the same spatial
+        units as x and y (cm for the experimental datasets)
 
     Returns
     -------
     h: ndarray (nybins, nxbins)
-        Number of spikes falling on each bin through the recorded session, nybins number
-        of bins in y axis,
-        nxbins number of bins in x axis
+        Firing rate (Hz) in each bin, NaN for unvisited bins, nybins number
+        of bins in y axis, nxbins number of bins in x axis. Image convention:
+        columns go from min to max x, and rows go from max y (first row, top of
+        the arena) to min y (last row), so plt.imshow(h) shows the arena upright
     binx: ndarray (nxbins +1,)
-        bin limits of the ratemap on the x axis
+        bin limits of the ratemap on the x axis (increasing, matching the columns)
     biny: ndarray (nybins +1,)
-        bin limits of the ratemap on the y axis
+        bin limits of the ratemap on the y axis (increasing, so row i of h spans
+        biny[-(i + 2)] to biny[-(i + 1)])
 
     """
-    x_spikes, y_spikes = [], []
+    time_array = np.ravel(np.asarray(time_array, dtype=float))
+    spikes = np.ravel(np.asarray(spikes, dtype=float))
+    x = np.ravel(np.asarray(x, dtype=float))
+    y = np.ravel(np.asarray(y, dtype=float))
 
-    # Find x, y position of each spike using spike times
-    for s in spikes:
-        array_pos = np.argmin(np.abs(time_array - s))
-        x_spikes.append(x[array_pos])
-        y_spikes.append(y[array_pos])
-    x_spikes = np.array(x_spikes)
-    y_spikes = np.array(y_spikes)
-    h, binx, biny = np.histogram2d(x_spikes, y_spikes, bins=(x_size, y_size))
-    # Gaussian filter
+    # Keep samples with valid timestamps and positions
+    valid = np.isfinite(time_array) & np.isfinite(x) & np.isfinite(y)
+    time_array, x, y = time_array[valid], x[valid], y[valid]
+
+    if x_limits is None:
+        x_limits = (np.min(x), np.max(x))
+    if y_limits is None:
+        y_limits = (np.min(y), np.max(y))
+    binx = np.linspace(x_limits[0], x_limits[1], int(x_size) + 1)
+    biny = np.linspace(y_limits[0], y_limits[1], int(y_size) + 1)
+
+    # Occupancy: time spent in each bin, using the sampling interval of each sample
+    dt = np.diff(time_array, append=time_array[-1])
+    dt[-1] = np.median(dt[:-1]) if len(dt) > 1 else 0.0
+    # Ignore recording gaps (e.g. tracking loss) longer than 5 sampling intervals
+    dt[dt > 5 * np.median(dt)] = 0.0
+    occupancy, _, _ = np.histogram2d(x, y, bins=(binx, biny), weights=dt)
+
+    # Position of each spike: nearest position sample in time
+    spikes = spikes[(spikes >= time_array[0]) & (spikes <= time_array[-1])]
+    idx = np.clip(np.searchsorted(time_array, spikes), 1, len(time_array) - 1)
+    left_closer = (spikes - time_array[idx - 1]) < (time_array[idx] - spikes)
+    idx = idx - left_closer
+    spike_counts, _, _ = np.histogram2d(x[idx], y[idx], bins=(binx, biny))
+
     if filter_result:
-        h = gaussian_filter(h, sigma=2)
-    # Transpose to change row col coordinates to positions
-    return h.T, binx, biny
+        bin_width = (binx[1] - binx[0], biny[1] - biny[0])
+        sigma_bins = (smoothing_sigma / bin_width[0], smoothing_sigma / bin_width[1])
+        smoothed_counts = gaussian_filter(spike_counts, sigma=sigma_bins)
+        smoothed_occupancy = gaussian_filter(occupancy, sigma=sigma_bins)
+    else:
+        smoothed_counts, smoothed_occupancy = spike_counts, occupancy
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        h = smoothed_counts / smoothed_occupancy
+    h[occupancy == 0] = np.nan
+    # Transpose so rows are y and columns are x, then flip rows so that the first
+    # row is the top of the arena (max y), as expected by plt.imshow
+    return h.T[::-1, :], binx, biny
 
 
 class OnlineRateMap(object):

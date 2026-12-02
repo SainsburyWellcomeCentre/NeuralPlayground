@@ -1,6 +1,7 @@
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
+from scipy.ndimage import distance_transform_edt, gaussian_filter
 
 from neuralplayground.config import PLOT_CONFIG
 from neuralplayground.utils import gaussian_function
@@ -156,15 +157,53 @@ def make_plot_trajectories(arena_limits, x, y, ax, plot_every):
     return ax
 
 
-def make_plot_rate_map(h, ax, title, title_x, title_y, title_cbar):
+def fill_nan_with_neighbours(h, sigma=1.0):
+    """Fill NaN bins (e.g. locations not visited by the animal) with a
+    Gaussian-weighted average of the surrounding valid bins, for display only.
+
+    Parameters
+    ----------
+    h: ndarray (nybins, nxbins)
+        Map with NaN values to fill
+    sigma: float
+        Width (in bins) of the Gaussian used to average neighbouring bins
+
+    Returns
+    -------
+    filled: ndarray (nybins, nxbins)
+        Copy of h where NaN values are replaced by values interpolated from nearby
+        bins. Valid bins are left unchanged.
+
+    """
+    h = np.asarray(h, dtype=float)
+    nan_mask = ~np.isfinite(h)
+    if not nan_mask.any() or nan_mask.all():
+        return h.copy()
+    valid = (~nan_mask).astype(float)
+    numerator = gaussian_filter(np.where(nan_mask, 0.0, h), sigma=sigma)
+    denominator = gaussian_filter(valid, sigma=sigma)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        smooth_fill = numerator / denominator
+    filled = h.copy()
+    filled[nan_mask] = smooth_fill[nan_mask]
+    # Large gaps with no valid bins nearby: use the nearest valid bin
+    still_nan = ~np.isfinite(filled)
+    if still_nan.any():
+        nearest = distance_transform_edt(
+            still_nan, return_distances=False, return_indices=True
+        )
+        filled = filled[tuple(nearest)]
+    return filled
+
+
+def make_plot_rate_map(h, ax, title, title_x, title_y, title_cbar, fill_nan=False):
     """Plot function with formating of ratemap plot.
 
     Parameters
     ----------
     h: ndarray (nybins, nxbins)
-        Number of spikes falling on each bin through the recorded session, nybins number
-        of bins in y axis,
-        nxbins number of bins in x axis
+        Value to plot in each spatial bin (e.g. firing rate), NaN values are left
+        blank. nybins number of bins in y axis, nxbins number of bins in x axis
     ax: mpl.axes._subplots.AxesSubplot (matplotlib axis from subplots)
         axis from subplot from matplotlib where the ratemap will be plotted.
     title: str
@@ -174,7 +213,10 @@ def make_plot_rate_map(h, ax, title, title_x, title_y, title_cbar):
     title_x: str
         x axis label, "width" by default when called
     title_cbar: str
-        colorbar label, "spikes per bin" by default when called
+        colorbar label, e.g. "Firing rate (Hz)"
+    fill_nan: bool
+        If True, NaN bins (e.g. unvisited locations) are filled with values from
+        nearby bins for display. The input array is not modified.
 
     Returns
     -------
@@ -184,17 +226,19 @@ def make_plot_rate_map(h, ax, title, title_x, title_y, title_cbar):
     """
     # Formating ratemap plot
     config_vars = PLOT_CONFIG.RATEMAP
+    if fill_nan:
+        h = fill_nan_with_neighbours(h)
     sc = ax.imshow(h, cmap=config_vars.RATEMAP_COLORMAP)
     cbar = plt.colorbar(
         sc,
         ax=ax,
-        ticks=[np.min(h), np.max(h)],
+        ticks=[np.nanmin(h), np.nanmax(h)],
         orientation="horizontal",
         fraction=0.046,
     )
     cbar.ax.set_xlabel(title_cbar, fontsize=config_vars.COLORBAR_LABEL_FONTSIZE)
     cbar.ax.set_xticklabels(
-        [np.round(np.min(h), decimals=2), np.round(np.max(h), decimals=2)],
+        [np.round(np.nanmin(h), decimals=2), np.round(np.nanmax(h), decimals=2)],
         fontsize=config_vars.TICK_LABEL_FONTSIZE,
     )
     ax.set_title(title, fontsize=config_vars.TITLE_FONTSIZE)

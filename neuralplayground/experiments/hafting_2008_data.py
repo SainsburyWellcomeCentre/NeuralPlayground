@@ -548,8 +548,8 @@ class Hafting2008Data(Experiment):
         Returns
         -------
         h: ndarray (nybins, nxbins)
-            Number of spikes falling on each bin through the recorded session, nybins
-            number of bins in y axis,
+            Firing rate (Hz) in each bin, occupancy-normalised and smoothed, NaN for
+            bins not visited by the animal. nybins number of bins in y axis,
             nxbins number of bins in x axis
         binx: ndarray (nxbins +1,)
             bin limits of the ratemap on the x axis
@@ -606,7 +606,8 @@ class Hafting2008Data(Experiment):
             + tetrode_id,
             "width",
             "depth",
-            "Firing rate",
+            "Firing rate (Hz)",
+            fill_nan=True,
         )
         if save_path is None:
             return h, binx, biny
@@ -723,8 +724,8 @@ class Hafting2008Data(Experiment):
         Returns
         -------
         h: ndarray (nybins, nxbins)
-            Number of spikes falling on each bin through the recorded session, nybins
-            number of bins in y axis,
+            Firing rate (Hz) in each bin, occupancy-normalised and smoothed, NaN for
+            bins not visited by the animal. nybins number of bins in y axis,
             nxbins number of bins in x axis
         binx: ndarray (nxbins +1,)
             bin limits of the ratemap on the x axis
@@ -756,6 +757,8 @@ class Hafting2008Data(Experiment):
             x_size=int(arena_width / bin_size),
             y_size=int(arena_depth / bin_size),
             filter_result=True,
+            x_limits=self.arena_limits[0, :],
+            y_limits=self.arena_limits[1, :],
         )
 
         return h, binx, biny
