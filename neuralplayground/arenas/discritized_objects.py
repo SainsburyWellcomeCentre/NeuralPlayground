@@ -62,6 +62,7 @@ class DiscreteObjectEnvironment(Environment):
         environment_name: str = "DiscreteObject",
         verbose: bool = False,
         experiment_class: str = None,
+        fetch_subset: bool = True,
         **env_kwargs,
     ):
         """Initialize the class. env_kwargs arguments are specific for each of
@@ -75,6 +76,9 @@ class DiscreteObjectEnvironment(Environment):
                 If True, print information about the environment
             experiment_class: str
                 Name of the class of the experiment to use
+            fetch_subset: bool
+                If True (default), download only a subset of the experimental data
+                when data_path is None. Set to False to download the full dataset.
             **env_kwargs:
                 Arguments specific to each environment
 
@@ -87,6 +91,7 @@ class DiscreteObjectEnvironment(Environment):
             data_path=env_kwargs["data_path"],
             recording_index=recording_index,
             verbose=verbose,
+            fetch_subset=fetch_subset,
         )
         if self.use_behavioral_data:
             self.state_dims_labels = [

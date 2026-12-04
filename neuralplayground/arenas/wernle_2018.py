@@ -35,6 +35,7 @@ class Wernle2018(Hafting2008):
         environment_name: str = "Wernle2018",
         verbose: bool = False,
         experiment_class=Wernle2018Data,
+        fetch_subset: bool = True,
         merge_time: float = 100,
         switch_time: float = 50,
         **env_kwargs,
@@ -55,6 +56,10 @@ class Wernle2018(Hafting2008):
             Set to True to show the information of the class
         experiment_class:
             Experiment class to be initialized
+        fetch_subset: bool
+            If True (default), download only a subset of the experimental data
+            (if available) when data_path is None. Set to False to download the
+            full dataset.
         merge_time: float
             Time in minutes to remove the middle wall in the experiment, merging the
             two rooms
@@ -66,12 +71,13 @@ class Wernle2018(Hafting2008):
 
         """
         super().__init__(
-            use_behavioral_data,
-            data_path,
-            recording_index,
-            environment_name,
-            verbose,
-            experiment_class,
+            use_behavioral_data=use_behavioral_data,
+            data_path=data_path,
+            recording_index=recording_index,
+            environment_name=environment_name,
+            verbose=verbose,
+            experiment_class=experiment_class,
+            fetch_subset=fetch_subset,
             **env_kwargs,
         )
         self.time_step_size = env_kwargs["time_step_size"]
