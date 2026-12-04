@@ -4,7 +4,7 @@ import numpy as np
 from scipy.ndimage import distance_transform_edt, gaussian_filter
 
 from neuralplayground.config import PLOT_CONFIG
-from neuralplayground.utils import gaussian_function
+from neuralplayground.utils import OnlineRateMap, gaussian_function
 
 config_vars = PLOT_CONFIG.DEFAULT
 plt.rc("font", size=config_vars.FONTSIZE)  # controls default text sizes
@@ -523,3 +523,134 @@ def make_agent_comparison(
                     ax[3][i + k + m + 2].set_axis_off()
                     ax[4][i + k + m + 2].set_axis_off()
     return ax
+
+
+def animate_ratemap_construction(
+    time_array,
+    spikes,
+    x,
+    y,
+    arena_limits,
+    bin_size: float = 2.0,
+    t_max: float = None,
+    n_frames: int = 80,
+    interval: int = 100,
+    smoothing_sigma: float = 5.0,
+    figsize: tuple = (9, 4.2),
+    dpi: int = 72,
+    title: str = None,
+):
+    """Animation of a rate map being built from spikes as the animal moves.
+
+    Left: the trajectory up to the current time, the animal's current position
+    (black) and a red dot at the animal's position every time the neuron fires.
+    Right: the rate map computed with the data up to the current time, with
+    OnlineRateMap (same computation as get_2D_ratemap and tetrode_ratemap).
+
+    Parameters
+    ----------
+    time_array: ndarray (n_samples,)
+        timestamps in seconds of the position samples
+    spikes: ndarray (n_spikes,)
+        spike times in seconds
+    x, y: ndarray (n_samples,)
+        position of the animal at each timestamp
+    arena_limits: ndarray (2, 2)
+        [[x_min, x_max], [y_min, y_max]] limits of the arena
+    bin_size: float
+        bin size of the rate map, in the units of x and y
+    t_max: float
+        animate the recording up to this time in seconds, whole recording if None
+    n_frames: int
+        number of frames of the animation
+    interval: int
+        delay between frames in milliseconds
+    smoothing_sigma: float
+        width of the Gaussian smoothing of the rate map, in the units of x and y
+    figsize: tuple
+        figure size
+    dpi: int
+        resolution of the frames; lower values give a smaller animation
+    title: str
+        figure title
+
+    Returns
+    -------
+    anim: matplotlib.animation.FuncAnimation
+        To show it in a notebook: IPython.display.HTML(anim.to_jshtml())
+
+    """
+    from matplotlib import animation
+
+    arena_limits = np.asarray(arena_limits, dtype=float)
+    x_size = int((arena_limits[0, 1] - arena_limits[0, 0]) / bin_size)
+    y_size = int((arena_limits[1, 1] - arena_limits[1, 0]) / bin_size)
+    position = np.stack([np.ravel(time_array), np.ravel(x), np.ravel(y)], axis=1)
+    online = OnlineRateMap(
+        spikes,
+        position,
+        size=(y_size, x_size),
+        x_range=tuple(arena_limits[0]),
+        y_range=tuple(arena_limits[1]),
+        smoothing_sigma=smoothing_sigma,
+    )
+    t_pos, x_pos, y_pos = online.samples["t"], online.samples["x"], online.samples["y"]
+    t_start = t_pos[0]
+    t_stop = t_pos[-1] if t_max is None else min(t_max, t_pos[-1])
+    # End of the time window of each frame (window excludes its end, so the last
+    # frame ends just after t_stop to include the last position sample)
+    frame_times = np.linspace(t_start, t_stop, n_frames + 1)[1:]
+    frame_times[-1] = np.nextafter(t_stop, np.inf)
+
+    # Fixed colour scale: the final map of the animated period
+    final_map = online.get_ratemap(t_end=frame_times[-1])
+    vmax = np.nanmax(final_map) if np.isfinite(final_map).any() else 1.0
+
+    fig, (ax_path, ax_map) = plt.subplots(1, 2, figsize=figsize, dpi=dpi)
+    extent = (
+        arena_limits[0, 0],
+        arena_limits[0, 1],
+        arena_limits[1, 0],
+        arena_limits[1, 1],
+    )
+    for ax in (ax_path, ax_map):
+        ax.set_xlim(extent[0], extent[1])
+        ax.set_ylim(extent[2], extent[3])
+        ax.set_aspect("equal")
+        ax.set_xlabel("width")
+    ax_path.set_ylabel("depth")
+    ax_path.set_title("Trajectory and spikes")
+    ax_map.set_title("Rate map so far")
+    (path_line,) = ax_path.plot([], [], color="0.6", lw=0.6)
+    spike_dots = ax_path.scatter([], [], s=8, color="red", zorder=3)
+    (animal_dot,) = ax_path.plot([], [], "o", color="black", ms=6, zorder=4)
+    spike_handle = mpl.lines.Line2D([], [], marker="o", ms=4, ls="", color="red")
+    ax_path.legend(
+        [spike_handle], ["spike"], loc="upper right", fontsize=8, framealpha=0.8
+    )
+    image = ax_map.imshow(
+        np.full((y_size, x_size), np.nan), cmap="jet", vmin=0, vmax=vmax, extent=extent
+    )
+    fig.colorbar(image, ax=ax_map, label="Firing rate (Hz)", fraction=0.046)
+    time_text = fig.suptitle("")
+    plt.tight_layout()
+
+    def update(frame):
+        t_now = frame_times[frame]
+        n = np.searchsorted(t_pos, t_now, side="right")
+        path_line.set_data(x_pos[:n], y_pos[:n])
+        animal_dot.set_data([x_pos[max(n - 1, 0)]], [y_pos[max(n - 1, 0)]])
+        sx, sy = online.get_spike_positions(t_end=t_now, t_init=t_start)
+        spike_dots.set_offsets(
+            np.column_stack([sx, sy]) if len(sx) else np.empty((0, 2))
+        )
+        image.set_data(online.get_ratemap(t_end=t_now, t_init=t_start))
+        prefix = f"{title}   " if title else ""
+        time_text.set_text(f"{prefix}t = {t_now - t_start:.0f} s, {len(sx)} spikes")
+        return path_line, animal_dot, spike_dots, image, time_text
+
+    anim = animation.FuncAnimation(
+        fig, update, frames=n_frames, interval=interval, blit=False
+    )
+    plt.close(fig)  # avoid a duplicated static figure in notebooks
+    return anim

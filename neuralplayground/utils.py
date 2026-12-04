@@ -211,6 +211,33 @@ def get_2D_ratemap(
         biny[-(i + 2)] to biny[-(i + 1)])
 
     """
+    samples = _prepare_spike_position_samples(time_array, spikes, x, y)
+    binx, biny = _ratemap_bins(
+        samples["x"], samples["y"], x_size, y_size, x_limits, y_limits
+    )
+    occupancy, spike_counts = _bin_occupancy_and_spikes(samples, binx, biny)
+    h = _rate_from_counts(
+        spike_counts, occupancy, binx, biny, filter_result, smoothing_sigma
+    )
+    return h, binx, biny
+
+
+def _prepare_spike_position_samples(time_array, spikes, x, y):
+    """Clean a trajectory and assign each spike to a position sample.
+
+    Shared by get_2D_ratemap and OnlineRateMap so that both compute the same
+    occupancy and spike positions.
+
+    Returns
+    -------
+    samples: dict
+        "t", "x", "y": valid position samples (finite time and position)
+        "dt": time attributed to each sample (its sampling interval, 0 for
+        recording gaps longer than 5 sampling intervals)
+        "spike_times": spikes inside the recorded time range
+        "spike_idx": index of the position sample nearest in time to each spike
+
+    """
     time_array = np.ravel(np.asarray(time_array, dtype=float))
     spikes = np.ravel(np.asarray(spikes, dtype=float))
     x = np.ravel(np.asarray(x, dtype=float))
@@ -220,27 +247,61 @@ def get_2D_ratemap(
     valid = np.isfinite(time_array) & np.isfinite(x) & np.isfinite(y)
     time_array, x, y = time_array[valid], x[valid], y[valid]
 
-    if x_limits is None:
-        x_limits = (np.min(x), np.max(x))
-    if y_limits is None:
-        y_limits = (np.min(y), np.max(y))
-    binx = np.linspace(x_limits[0], x_limits[1], int(x_size) + 1)
-    biny = np.linspace(y_limits[0], y_limits[1], int(y_size) + 1)
-
-    # Occupancy: time spent in each bin, using the sampling interval of each sample
+    # Occupancy: time spent at each sample, using its sampling interval
     dt = np.diff(time_array, append=time_array[-1])
     dt[-1] = np.median(dt[:-1]) if len(dt) > 1 else 0.0
     # Ignore recording gaps (e.g. tracking loss) longer than 5 sampling intervals
     dt[dt > 5 * np.median(dt)] = 0.0
-    occupancy, _, _ = np.histogram2d(x, y, bins=(binx, biny), weights=dt)
 
     # Position of each spike: nearest position sample in time
     spikes = spikes[(spikes >= time_array[0]) & (spikes <= time_array[-1])]
     idx = np.clip(np.searchsorted(time_array, spikes), 1, len(time_array) - 1)
     left_closer = (spikes - time_array[idx - 1]) < (time_array[idx] - spikes)
     idx = idx - left_closer
-    spike_counts, _, _ = np.histogram2d(x[idx], y[idx], bins=(binx, biny))
 
+    return {
+        "t": time_array,
+        "x": x,
+        "y": y,
+        "dt": dt,
+        "spike_times": spikes,
+        "spike_idx": idx,
+    }
+
+
+def _ratemap_bins(x, y, x_size, y_size, x_limits=None, y_limits=None):
+    """Bin edges in x and y; the trajectory range is used when limits are None."""
+    if x_limits is None:
+        x_limits = (np.min(x), np.max(x))
+    if y_limits is None:
+        y_limits = (np.min(y), np.max(y))
+    binx = np.linspace(x_limits[0], x_limits[1], int(x_size) + 1)
+    biny = np.linspace(y_limits[0], y_limits[1], int(y_size) + 1)
+    return binx, biny
+
+
+def _bin_occupancy_and_spikes(samples, binx, biny, sample_mask=None):
+    """Occupancy time and spike counts per bin, shape (nxbins, nybins).
+
+    sample_mask: optional boolean array over the position samples, to only use
+    part of the recording (spikes are kept if their nearest sample is selected).
+    """
+    x, y, dt, idx = samples["x"], samples["y"], samples["dt"], samples["spike_idx"]
+    if sample_mask is not None:
+        idx = idx[sample_mask[idx]]
+        x, y, dt = x[sample_mask], y[sample_mask], dt[sample_mask]
+        x_spk, y_spk = samples["x"][idx], samples["y"][idx]
+    else:
+        x_spk, y_spk = x[idx], y[idx]
+    occupancy, _, _ = np.histogram2d(x, y, bins=(binx, biny), weights=dt)
+    spike_counts, _, _ = np.histogram2d(x_spk, y_spk, bins=(binx, biny))
+    return occupancy, spike_counts
+
+
+def _rate_from_counts(
+    spike_counts, occupancy, binx, biny, filter_result, smoothing_sigma
+):
+    """Firing rate (Hz) from binned counts and occupancy, in image convention."""
     if filter_result:
         bin_width = (binx[1] - binx[0], biny[1] - biny[0])
         sigma_bins = (smoothing_sigma / bin_width[0], smoothing_sigma / bin_width[1])
@@ -254,10 +315,20 @@ def get_2D_ratemap(
     h[occupancy == 0] = np.nan
     # Transpose so rows are y and columns are x, then flip rows so that the first
     # row is the top of the arena (max y), as expected by plt.imshow
-    return h.T[::-1, :], binx, biny
+    return h.T[::-1, :]
 
 
 class OnlineRateMap(object):
+    """Rate map of a recorded cell computed over a growing window of the recording.
+
+    It uses exactly the same computation as get_2D_ratemap (and so as the
+    tetrode_ratemap method of the experiment classes): occupancy-normalised firing
+    rate in Hz, spikes placed at the nearest position sample in time, spike counts
+    and occupancy smoothed with the same Gaussian kernel (in spatial units), NaN
+    for unvisited bins, and the first row is the top of the arena (max y). With
+    the window covering the whole recording, the result equals get_2D_ratemap.
+    """
+
     def __init__(
         self,
         spikes,
@@ -265,170 +336,104 @@ class OnlineRateMap(object):
         size=(100, 100),
         x_range=(-100, 100),
         y_range=(-100, 100),
+        filter_result=True,
+        smoothing_sigma=5.0,
     ):
-        """Creates a ratemap where it is possible to distinguish firing rate
-        and traversed position at the same time.
-
-        Parameters
+        """Parameters
         ----------
         spikes : ndarray
             (n_spikes,) shaped array with times of spikes for a single cell
         position : ndarray
-            (timestamps, 3) shaped array with timestamp time in seconds,
-             position in x-dim on column 2 and y-dim on column 2 for each timestamp
+            (timestamps, 3) shaped array with timestamp in seconds (column 0),
+            position in x (column 1) and position in y (column 2)
         size : tuple
-            (2,) shaped tupple with the size of the desired ratemap
+            (nybins, nxbins), shape of the returned rate map (rows, columns)
         x_range : tuple
-            (2,) shaped tuple with limits on x-dim
-        y_range
-            (2,) shaped tuple with limits on y-dim
+            (2,) shaped tuple with limits on x-dim, typically the arena limits
+        y_range : tuple
+            (2,) shaped tuple with limits on y-dim, typically the arena limits
+        filter_result : bool
+            If True, spike counts and occupancy are smoothed before dividing
+        smoothing_sigma : float
+            standard deviation of the Gaussian smoothing kernel, in the same
+            spatial units as the positions (cm for the experimental datasets)
 
         """
-        self.ratemap = np.empty(shape=size)
-        self.ratemap[:] = np.nan
+        position = np.asarray(position, dtype=float)
         self.size = size
         self.x_range = x_range
         self.y_range = y_range
-        self.x_pos_bins = np.linspace(x_range[0], x_range[1], num=size[0] + 1)
-        self.y_pos_bins = np.linspace(y_range[0], y_range[1], num=size[1] + 1)
+        self.filter_result = filter_result
+        self.smoothing_sigma = smoothing_sigma
         self.spikes = spikes
         self.position = position
-        self.last_t_end = 0
+        self.samples = _prepare_spike_position_samples(
+            position[:, 0], spikes, position[:, 1], position[:, 2]
+        )
+        self.x_pos_bins, self.y_pos_bins = _ratemap_bins(
+            self.samples["x"], self.samples["y"], size[1], size[0], x_range, y_range
+        )
+        self.occupancy = np.zeros(size)
+        self.spike_counts = np.zeros(size)
+        self.ratemap = np.full(size, np.nan)
         self.last_t_init = 0
+        self.last_t_end = 0
 
-    def get_ratemap(self, t_end, t_init=0, interp_factor=10):
-        """Computes the ratemap using given spike train (self.spikes) and
-        position (self.position)
+    def get_ratemap(self, t_end, t_init=0, interp_factor=None):
+        """Rate map using the recording between t_init (included) and t_end
+        (excluded).
 
         Parameters
         ----------
-        t : float
+        t_end : float
             maximum time of recording to consider for the ratemap
         t_init : float
             starting time of recording to consider for the ratemap, default set to 0
+        interp_factor : None
+            Deprecated and ignored, kept for backwards compatibility
 
         Returns
         -------
-        ratemap : ndarray
-            updated ratemap for times between t_init and t
+        ratemap : ndarray (nybins, nxbins)
+            Firing rate (Hz) for times between t_init and t_end, NaN where the
+            animal has not been yet
 
         """
-        # Get spikes and position within the range
-        pos = self.position[
-            np.logical_and(self.position[:, 0] >= t_init, self.position[:, 0] < t_end),
-            :,
-        ]
-
-        # Interpolate position for smooth plot
-        if interp_factor != 1:
-            t = pos[:, 0]
-            x = pos[:, 1]
-            y = pos[:, 2]
-            t_inter = np.linspace(
-                np.amin(t), np.amax(t), num=len(t) * interp_factor, endpoint=False
-            )
-            fx = interp1d(t, x)
-            fy = interp1d(t, y)
-            x_inter = fx(t_inter)
-            y_inter = fy(t_inter)
-            pos = np.stack([t_inter, x_inter, y_inter], axis=1)
-
-        spk = self.spikes[np.logical_and(self.spikes >= t_init, self.spikes < t_end)]
-
-        h_spk, bin_spk = np.histogram(
-            spk, bins=np.linspace(t_init, t_end, num=pos.shape[0] + 1)
+        t = self.samples["t"]
+        mask = (t >= t_init) & (t < t_end)
+        occupancy, spike_counts = _bin_occupancy_and_spikes(
+            self.samples, self.x_pos_bins, self.y_pos_bins, sample_mask=mask
         )
-
-        # Convert position to indexes in the ratemap
-        x_index = (
-            (pos[:, 1] - self.x_range[0])
-            / (self.x_range[1] - self.x_range[0])
-            * self.size[1]
+        # Stored in image convention, like the returned rate map
+        self.occupancy = occupancy.T[::-1, :]
+        self.spike_counts = spike_counts.T[::-1, :]
+        self.ratemap = _rate_from_counts(
+            spike_counts,
+            occupancy,
+            self.x_pos_bins,
+            self.y_pos_bins,
+            self.filter_result,
+            self.smoothing_sigma,
         )
-        y_index = (
-            (pos[:, 2] - self.y_range[0])
-            / (self.y_range[1] - self.y_range[0])
-            * self.size[0]
-        )
-        x_index, y_index = x_index.astype(int), y_index.astype(int)
-
-        # update ratemap pixels
-        for pos_i in range(len(x_index)):
-            t = pos[pos_i, 0]
-            ratemap_val = self.ratemap[y_index[pos_i], x_index[pos_i]]
-            if np.isnan(ratemap_val):
-                self.ratemap[y_index[pos_i], x_index[pos_i]] = 0
-            self.ratemap[y_index[pos_i], x_index[pos_i]] += h_spk[pos_i]
-
-        smooth_ratemap = self.get_smooth_ratemap()
-
         self.last_t_init = t_init
         self.last_t_end = t_end
-        return smooth_ratemap
+        return self.ratemap
 
-    def update_ratemap(self, dt, interp_factor=1):
-        t_init = self.last_t_init
-        t_end = self.last_t_end + dt
-        pos = self.position[
-            np.logical_and(self.position[:, 0] >= t_init, self.position[:, 0] < t_end),
-            :,
-        ]
+    def update_ratemap(self, dt, interp_factor=None):
+        """Extend the current time window by dt seconds and return the rate map
+        from the start of the window to the new end time.
+        """
+        return self.get_ratemap(t_end=self.last_t_end + dt, t_init=self.last_t_init)
 
-        # Interpolate position for smooth plot
-        if interp_factor != 1:
-            t = pos[:, 0]
-            x = pos[:, 1]
-            y = pos[:, 2]
-            t_inter = np.linspace(
-                np.amin(t), np.amax(t), num=len(t) * interp_factor, endpoint=False
-            )
-            fx = interp1d(t, x)
-            fy = interp1d(t, y)
-            x_inter = fx(t_inter)
-            y_inter = fy(t_inter)
-            pos = np.stack([t_inter, x_inter, y_inter], axis=1)
-
-        spk = self.spikes[np.logical_and(self.spikes >= t_init, self.spikes < t_end)]
-
-        h_spk, bin_spk = np.histogram(
-            spk, bins=np.linspace(t_init, t_end, num=pos.shape[0] + 1)
-        )
-
-        # Convert position to indexes in the ratemap
-        x_index = (
-            (pos[:, 1] - self.x_range[0])
-            / (self.x_range[1] - self.x_range[0])
-            * self.size[1]
-        )
-        y_index = (
-            (pos[:, 2] - self.y_range[0])
-            / (self.y_range[1] - self.y_range[0])
-            * self.size[0]
-        )
-        x_index, y_index = x_index.astype(int), y_index.astype(int)
-
-        # update ratemap pixels
-        for pos_i in range(len(x_index)):
-            t = pos[pos_i, 0]
-            ratemap_val = self.ratemap[y_index[pos_i], x_index[pos_i]]
-            if np.isnan(ratemap_val):
-                self.ratemap[y_index[pos_i], x_index[pos_i]] = 0
-            self.ratemap[y_index[pos_i], x_index[pos_i]] += h_spk[pos_i]
-
-        smooth_ratemap = self.get_smooth_ratemap()
-
-        self.last_t_init = t_init
-        self.last_t_end = t_end
-        return smooth_ratemap
-
-    def get_smooth_ratemap(self):
-        nan_indexes = np.isnan(self.ratemap)
-        aux_ratemap = np.copy(self.ratemap)
-        aux_ratemap[nan_indexes] = 0
-        filtered_ratemap = gaussian_filter(aux_ratemap, 3.5)
-        self.nan = np.nan
-        filtered_ratemap[nan_indexes] = self.nan
-        return filtered_ratemap
+    def get_spike_positions(self, t_end, t_init=0):
+        """X and y positions of the spikes between t_init and t_end (the position
+        sample nearest in time to each spike, as used for the rate map).
+        """
+        idx = self.samples["spike_idx"]
+        # Same selection as the rate map: by the time of the assigned sample
+        t_spk = self.samples["t"][idx]
+        idx = idx[(t_spk >= t_init) & (t_spk < t_end)]
+        return self.samples["x"][idx], self.samples["y"][idx]
 
 
 def check_dir(path):
