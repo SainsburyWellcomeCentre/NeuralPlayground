@@ -39,6 +39,7 @@ class Hafting2008(Simple2D):
         environment_name: str = "Hafting2008",
         verbose: bool = False,
         experiment_class=Hafting2008Data,
+        fetch_subset: bool = True,
         **env_kwargs,
     ):
         """Initialise the class.
@@ -59,6 +60,9 @@ class Hafting2008(Simple2D):
             Set to True to show the information of the class
         experiment_class:
             Experiment class to be initialized
+        fetch_subset: bool
+            If True (default), download only a subset of the experimental data when
+            data_path is None. Set to False to download the full dataset.
         env_kwargs: dict
             Leave empty in this class, the arena parameters and sampling values are set
             to resemble the experiment. For full control over these parameters use
@@ -73,6 +77,7 @@ class Hafting2008(Simple2D):
             experiment_name=self.environment_name,
             verbose=verbose,
             recording_index=recording_index,
+            fetch_subset=fetch_subset,
         )
         self.arena_limits = self.experiment.arena_limits
         self.recording_list = self.experiment.recording_list

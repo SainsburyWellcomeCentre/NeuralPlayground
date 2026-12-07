@@ -11,6 +11,7 @@ from IPython.display import display
 from neuralplayground.datasets import fetch_data_path
 from neuralplayground.experiments import Experiment
 from neuralplayground.plotting.plot_utils import (
+    animate_ratemap_construction,
     make_plot_rate_map,
     make_plot_spike_train,
     make_plot_trajectories,
@@ -548,8 +549,8 @@ class Hafting2008Data(Experiment):
         Returns
         -------
         h: ndarray (nybins, nxbins)
-            Number of spikes falling on each bin through the recorded session, nybins
-            number of bins in y axis,
+            Firing rate (Hz) in each bin, occupancy-normalised and smoothed, NaN for
+            bins not visited by the animal. nybins number of bins in y axis,
             nxbins number of bins in x axis
         binx: ndarray (nxbins +1,)
             bin limits of the ratemap on the x axis
@@ -606,7 +607,8 @@ class Hafting2008Data(Experiment):
             + tetrode_id,
             "width",
             "depth",
-            "Firing rate",
+            "Firing rate (Hz)",
+            fill_nan=True,
         )
         if save_path is None:
             return h, binx, biny
@@ -723,8 +725,8 @@ class Hafting2008Data(Experiment):
         Returns
         -------
         h: ndarray (nybins, nxbins)
-            Number of spikes falling on each bin through the recorded session, nybins
-            number of bins in y axis,
+            Firing rate (Hz) in each bin, occupancy-normalised and smoothed, NaN for
+            bins not visited by the animal. nybins number of bins in y axis,
             nxbins number of bins in x axis
         binx: ndarray (nxbins +1,)
             bin limits of the ratemap on the x axis
@@ -756,9 +758,45 @@ class Hafting2008Data(Experiment):
             x_size=int(arena_width / bin_size),
             y_size=int(arena_depth / bin_size),
             filter_result=True,
+            x_limits=self.arena_limits[0, :],
+            y_limits=self.arena_limits[1, :],
         )
 
         return h, binx, biny
+
+    def animate_tetrode_ratemap(
+        self,
+        recording_index: int = None,
+        tetrode_id: str = None,
+        bin_size: float = 2.0,
+        **kwargs,
+    ):
+        """Animation of the animal's trajectory with a dot at every spike of the
+        given cell, next to its rate map being built over time (the final frame
+        matches tetrode_ratemap with the same bin_size).
+
+        Parameters
+        ----------
+        recording_index: int
+            recording index, default recording if None
+        tetrode_id: str
+            tetrode id in the corresponding session
+        bin_size: float
+            bin size to discretize space when computing ratemap
+        **kwargs:
+            passed to neuralplayground.plotting.animate_ratemap_construction,
+            e.g. t_max (seconds of recording to animate), n_frames, interval
+
+        Returns
+        -------
+        anim: matplotlib.animation.FuncAnimation
+            To show it in a notebook: IPython.display.HTML(anim.to_jshtml())
+        """
+        time_array, spikes, x, y = self.get_tetrode_data(recording_index, tetrode_id)
+        kwargs.setdefault("title", tetrode_id)
+        return animate_ratemap_construction(
+            time_array, spikes, x, y, self.arena_limits, bin_size=bin_size, **kwargs
+        )
 
 
 if __name__ == "__main__":

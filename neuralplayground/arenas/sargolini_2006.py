@@ -15,7 +15,7 @@ class Sargolini2006(Hafting2008):
     __init__(self, use_behavioral_data: bool = False, data_path: str = None,
     recording_index: int = None,
                  environment_name: str = "Sargolini2006", verbose: bool = False,
-                 experiment_class=Sargolini2006Data,
+                 experiment_class=Sargolini2006Data, fetch_subset: bool = True,
                  **env_kwargs):
          Initialise the class
     reset(self):
@@ -68,15 +68,17 @@ class Sargolini2006(Hafting2008):
         environment_name: str = "Sargolini2006",
         verbose: bool = False,
         experiment_class=Sargolini2006Data,
+        fetch_subset: bool = True,
         **env_kwargs,
     ):
         super().__init__(
-            use_behavioral_data,
-            data_path,
-            recording_index,
-            environment_name,
-            verbose,
-            experiment_class,
+            use_behavioral_data=use_behavioral_data,
+            data_path=data_path,
+            recording_index=recording_index,
+            environment_name=environment_name,
+            verbose=verbose,
+            experiment_class=experiment_class,
+            fetch_subset=fetch_subset,
             **env_kwargs,
         )
 
@@ -90,15 +92,17 @@ class BasicSargolini2006(Hafting2008):
         environment_name: str = "Sargolini2006",
         verbose: bool = False,
         experiment_class=SargoliniDataTrajectory,
+        fetch_subset: bool = True,
         **env_kwargs,
     ):
         super().__init__(
-            use_behavioral_data,
-            data_path,
-            recording_index,
-            environment_name,
-            verbose,
-            experiment_class,
+            use_behavioral_data=use_behavioral_data,
+            data_path=data_path,
+            recording_index=recording_index,
+            environment_name=environment_name,
+            verbose=verbose,
+            experiment_class=experiment_class,
+            fetch_subset=fetch_subset,
             **env_kwargs,
         )
 
