@@ -12,7 +12,7 @@ from pathlib import Path
 import pooch
 
 # URL to GIN data repository where the experimental data are hosted
-DATA_URL = "https://gin.g-node.org/SainsburyWellcomeCentre/NeuralPlayground/raw/master"
+DATA_URL = "https://gin.swc.ucl.ac.uk/SainsburyWellcomeCentre/NeuralPlayground/raw/master"
 
 # Data to be downloaded and cached in ~/.NeuralPlayground/data
 LOCAL_DATA_DIR = Path("~", ".NeuralPlayground", "data").expanduser()

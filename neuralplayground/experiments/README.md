@@ -30,7 +30,7 @@ One of our goals is to expand this list to add more experiments that are relevan
 
 ## 3. How-to-Contribute
 
-1. The experimental data are hosted on a [separate data repository on GIN](https://gin.g-node.org/SainsburyWellcomeCentre/NeuralPlayground). GIN offers an interface almost identical to GitHub. To contribute a new dataset, you need to fork the repository and open a pull request, just like on GitHub. Place yout data in a folder named as "author_date", zip the folder, and place "author_date.zip" under the "data" directory of the Forked repository, for example, "data/smith_2023.zip". If you encounter any problems with this procedure, do not hesitate to contact us.
+1. The experimental data are hosted on a [separate data repository on GIN](https://gin.swc.ucl.ac.uk/SainsburyWellcomeCentre/NeuralPlayground). GIN offers an interface almost identical to GitHub. To contribute a new dataset, you need to fork the repository and open a pull request, just like on GitHub. Place yout data in a folder named as "author_date", zip the folder, and place "author_date.zip" under the "data" directory of the Forked repository, for example, "data/smith_2023.zip". If you encounter any problems with this procedure, do not hesitate to contact us.
 
 2. Next, you need to update the `DATASET_REGISTRY` in the [`datasets.py` module](../datasets.py). You will need to add the dataset name (e.f. "smith_2023") and the corresponding sha256 hash of the zip file. You can compute the hash using the following command in the terminal: `sha256sum author_date.zip`. The hash is the first string in the output.
 
