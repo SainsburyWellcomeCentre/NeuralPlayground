@@ -9,7 +9,11 @@ user's local machine the first time they are used.
 
 import pooch
 
-from neuralplayground.datasets import DATA_URL, LOCAL_DATA_DIR
+from neuralplayground.datasets import (
+    DATA_URL,
+    LOCAL_DATA_DIR,
+    fetch_with_http_fallback,
+)
 
 # Create the local cache directory, if it doesn't exist
 LOCAL_DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -79,7 +83,8 @@ def fetch_model_path(
         raise ValueError(
             f"Model {model_name} not found. Available models: {available_models}"
         )
-    model_manager.fetch(
+    fetch_with_http_fallback(
+        model_manager,
         f"{model_name}.zip",
         processor=pooch.Unzip(extract_dir=LOCAL_DATA_DIR),
         progressbar=progressbar,

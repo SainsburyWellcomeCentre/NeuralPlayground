@@ -32,7 +32,7 @@ We use [pytest](https://docs.pytest.org/en/latest/) for testing and aim for ~100
 
 You can run the tests locally by executing `pytest` in the repository root, while in an active [development environment](../README.md#install-for-development).
 
-For some tests, you will need to use real experimental data. Do not include these data in the repository, especially if they are large. We store several sample datasets in an [external data repository](https://gin.g-node.org/SainsburyWellcomeCentre/NeuralPlayground).
+For some tests, you will need to use real experimental data. Do not include these data in the repository, especially if they are large. We store several sample datasets in an [external data repository](https://gin.swc.ucl.ac.uk/SainsburyWellcomeCentre/NeuralPlayground), hosted on the Sainsbury Wellcome Centre's self-hosted [GIN](https://gin.swc.ucl.ac.uk) instance. To contribute data, see the instructions in the [experiments README](../neuralplayground/experiments/README.md#3-how-to-contribute).
 
 ## Continuous Integration
 All pushes and pull requests will be built by [GitHub actions](https://docs.github.com/en/actions). This will usually include linting, testing and deployment.

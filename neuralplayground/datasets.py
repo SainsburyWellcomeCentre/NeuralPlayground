@@ -7,12 +7,16 @@ first time they are used.
 
 """
 
+import warnings
 from pathlib import Path
 
 import pooch
+from requests.exceptions import RequestException
 
 # URL to GIN data repository where the experimental data are hosted
-DATA_URL = "https://gin.g-node.org/SainsburyWellcomeCentre/NeuralPlayground/raw/master"
+DATA_URL = (
+    "https://gin.swc.ucl.ac.uk/SainsburyWellcomeCentre/NeuralPlayground/raw/master"
+)
 
 # Data to be downloaded and cached in ~/.NeuralPlayground/data
 LOCAL_DATA_DIR = Path("~", ".NeuralPlayground", "data").expanduser()
@@ -35,6 +39,34 @@ dataset_manager = pooch.create(
         "wernle_2018_full.zip": "dfe6f15cdf617ce21267b5311756da2ab22b4fd021143d4dd795c85aad5da636",  # noqa: E501
     },
 )
+
+
+def fetch_with_http_fallback(download_manager: pooch.Pooch, file_name: str, **kwargs):
+    """Fetch a file from the registry, falling back to HTTP if HTTPS fails.
+
+    GIN is reachable only over plain HTTP from some networks (e.g. inside SWC).
+    On a request error, the manager's base URL is switched to HTTP for the rest
+    of the session and the download is retried. Hash mismatches are not retried.
+
+    Parameters
+    ----------
+    download_manager : pooch.Pooch
+        The pooch download manager to fetch from.
+    file_name : str
+        Name of the file in the registry.
+    **kwargs
+        Passed on to ``download_manager.fetch``.
+
+    """
+    try:
+        return download_manager.fetch(file_name, **kwargs)
+    except RequestException:
+        http_url = download_manager.base_url.replace("https://", "http://", 1)
+        if download_manager.base_url == http_url:
+            raise
+        warnings.warn(f"Failed to download {file_name} over HTTPS. Retrying over HTTP.")
+        download_manager.base_url = http_url
+        return download_manager.fetch(file_name, **kwargs)
 
 
 def find_datasets(download_manager: pooch.Pooch = dataset_manager) -> dict:
@@ -120,7 +152,8 @@ def fetch_data_path(
 
     headers = {"User-Agent": "my-data-fetcher/1.0"}
     downloader = pooch.HTTPDownloader(headers=headers, progressbar=progressbar)
-    dataset_manager.fetch(
+    fetch_with_http_fallback(
+        dataset_manager,
         file_name,
         processor=pooch.Unzip(extract_dir=LOCAL_DATA_DIR),
         downloader=downloader,
